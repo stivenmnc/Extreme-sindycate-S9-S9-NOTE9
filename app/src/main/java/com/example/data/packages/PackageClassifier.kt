@@ -86,6 +86,12 @@ object PackageClassifier {
                     header[1] == 0x61.toByte() && header[2] == 0x72.toByte() && header[3] == 0x21.toByte()
                 if (isRar) "Cabecera RAR válida (Rar!)" else "Cabecera RAR inválida"
             }
+            "lz4" -> {
+                val isLz4 = header.size >= 4 &&
+                    header[0] == 0x04.toByte() && header[1] == 0x22.toByte() &&
+                    header[2] == 0x4D.toByte() && header[3] == 0x18.toByte()
+                if (isLz4) "Cabecera LZ4 Frame válida (Samsung .lz4)" else "Cabecera LZ4 Frame inválida"
+            }
             "img" -> {
                 val isSparse = header.size >= 4 &&
                     header[0] == 0x3A.toByte() && header[1] == 0xFF.toByte() &&

@@ -32,7 +32,7 @@ object FirmwarePackageAnalyzer {
                     SyndicateComponentType.ROOT_INSTALLER,
                     SyndicateComponentType.ODM_ROOT,
                     SyndicateComponentType.AUXILIARY_FILE
-                ) || it.extension in setOf("tar", "tar.md5", "zip", "img")
+                ) || it.extension in setOf("tar", "tar.md5", "zip", "img", "lz4")
             }
             .forEach { pkg ->
                 results.add(
@@ -40,11 +40,12 @@ object FirmwarePackageAnalyzer {
                         fileName = pkg.fileName,
                         sha256 = pkg.sha256,
                         explicitModel = pkg.modelTag,
-                        explicitKindHint = when (pkg.componentType) {
-                            SyndicateComponentType.COMBINATION_FIRMWARE -> AnalyzedFirmwareKind.COMBINATION
-                            SyndicateComponentType.BOOTSWAP,
-                            SyndicateComponentType.ROOT_INSTALLER,
-                            SyndicateComponentType.ODM_ROOT -> AnalyzedFirmwareKind.EXTREME_SYNDICATE
+                        explicitKindHint = when {
+                            pkg.extension == "lz4" -> AnalyzedFirmwareKind.LZ4_IMAGE
+                            pkg.componentType == SyndicateComponentType.COMBINATION_FIRMWARE -> AnalyzedFirmwareKind.COMBINATION
+                            pkg.componentType == SyndicateComponentType.BOOTSWAP ||
+                                pkg.componentType == SyndicateComponentType.ROOT_INSTALLER ||
+                                pkg.componentType == SyndicateComponentType.ODM_ROOT -> AnalyzedFirmwareKind.EXTREME_SYNDICATE
                             else -> null
                         },
                         activeDevice = activeDevice
@@ -71,10 +72,11 @@ object FirmwarePackageAnalyzer {
                             fileName = fileName,
                             sha256 = item.computedSha256 ?: item.publishedSha256.orEmpty(),
                             explicitModel = item.compatibleModels.firstOrNull()?.modelCode,
-                            explicitKindHint = when (item.category) {
-                                DownloadCategory.COMBINATION_FIRMWARE -> AnalyzedFirmwareKind.COMBINATION
-                                DownloadCategory.STOCK_FIRMWARE,
-                                DownloadCategory.OREO_FIRMWARE -> AnalyzedFirmwareKind.STOCK_ARCHIVE
+                            explicitKindHint = when {
+                                fileName.endsWith(".lz4", ignoreCase = true) -> AnalyzedFirmwareKind.LZ4_IMAGE
+                                item.category == DownloadCategory.COMBINATION_FIRMWARE -> AnalyzedFirmwareKind.COMBINATION
+                                item.category == DownloadCategory.STOCK_FIRMWARE ||
+                                    item.category == DownloadCategory.OREO_FIRMWARE -> AnalyzedFirmwareKind.STOCK_ARCHIVE
                                 else -> AnalyzedFirmwareKind.EXTREME_SYNDICATE
                             },
                             activeDevice = activeDevice
@@ -101,6 +103,7 @@ object FirmwarePackageAnalyzer {
         val parsedBit = parsedBlInfo?.binaryVersion
 
         val kind = explicitKindHint ?: when {
+            upper.endsWith(".LZ4") -> AnalyzedFirmwareKind.LZ4_IMAGE
             upper.contains("COMBINATION") -> AnalyzedFirmwareKind.COMBINATION
             upper.startsWith("BL_") || upper.contains("_BL_") -> AnalyzedFirmwareKind.STOCK_BL
             upper.startsWith("AP_") || upper.contains("_AP_") -> AnalyzedFirmwareKind.STOCK_AP

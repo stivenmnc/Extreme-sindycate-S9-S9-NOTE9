@@ -401,16 +401,38 @@ class ExtremeRootViewModel(application: Application) : AndroidViewModel(applicat
                 return@launch
             }
 
-            // Safety gate 3: Cross-model / bootloader mismatch guard
-            if (stage.stageNumber >= 5 && (report.incompatibleModelFiles.isNotEmpty() || report.revisionMismatches.isNotEmpty())) {
-                val reason = "Bloqueo de seguridad: existen archivos de otro modelo o revisión de bootloader incompatible."
+            // Safety gate 3: Cross-model / bootloader mismatch guard & firmware analyzer check
+            val firmwareCheck = com.example.data.diagnostics.FirmwarePackageAnalyzer.analyzeAll(
+                activeDevice = diag,
+                importedPackages = pkgs,
+                downloadedItems = emptyList()
+            )
+            val incompatibleFirmware = firmwareCheck.filter { !it.matchesDetectedModel || !it.bootloaderCompatible }
+            if (stage.stageNumber >= 5 && (report.incompatibleModelFiles.isNotEmpty() || report.revisionMismatches.isNotEmpty() || incompatibleFirmware.isNotEmpty())) {
+                val reason = "Bloqueo anti-rollback / firmware incompatible: " +
+                    (incompatibleFirmware.firstOrNull()?.compatibilityVerdict
+                        ?: "existen archivos de otro modelo o bit de bootloader incompatible.")
                 updateStage(stage, StageStatus.BLOCKED, reason)
                 appendLog(LogSeverity.SECURITY, "SEGURIDAD", reason)
                 _snackbar.value = reason
                 return@launch
             }
 
-            // Safety gate 4: Required component check
+            // Safety gate 4: Strict complete-package verification before flashing stages (Objective 12)
+            if (stage.requiresFlashConfirmation && !report.isReadyForProcedure) {
+                val missingList = report.missingRequiredComponents.joinToString { it.displayName }
+                val reason = if (missingList.isNotBlank()) {
+                    "Flasheo bloqueado hasta verificar el paquete completo Extreme Syndicate. Faltan: $missingList."
+                } else {
+                    "Flasheo bloqueado: verifica primero la compatibilidad completa del paquete y revisión de bootloader en Etapa 2."
+                }
+                updateStage(stage, StageStatus.BLOCKED, reason)
+                appendLog(LogSeverity.SECURITY, "ETAPA_${stage.stageNumber}", reason)
+                _snackbar.value = reason
+                return@launch
+            }
+
+            // Safety gate 5: Required component check
             val reqComp = stage.requiredComponent
             if (reqComp != null) {
                 val item = report.checklist.firstOrNull { it.componentType == reqComp }
@@ -423,7 +445,7 @@ class ExtremeRootViewModel(application: Application) : AndroidViewModel(applicat
                 }
             }
 
-            // Safety gate 5: Explicit user confirmation modal before any flashing stage
+            // Safety gate 6: Explicit user confirmation modal before any flashing stage
             if (stage.requiresFlashConfirmation) {
                 val filesForStage = stageFilesFor(stage, pkgs, diag.detectedFamily)
                 updateStage(stage, StageStatus.AWAITING_CONFIRMATION, "Esperando confirmación explícita del usuario.")

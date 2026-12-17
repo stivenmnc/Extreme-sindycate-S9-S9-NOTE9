@@ -215,6 +215,9 @@ fun AdvancedDiagnosticsScreen(
                                     TelemetryRow("Ruta USB", dev.deviceName, monoValue = true)
                                     TelemetryRow("Serie", dev.serialNumber, monoValue = true)
                                     TelemetryRow("Interfaces / Permiso", "${dev.interfaceCount} interfaces · Permiso=${if (dev.hasPermission) "Concedido" else "Pendiente"}")
+                                    if (dev.termuxUsbCommand.isNotBlank()) {
+                                        TelemetryRow("Comando termux-usb", dev.termuxUsbCommand, monoValue = true)
+                                    }
 
                                     if (!dev.hasPermission) {
                                         OutlinedButton(
@@ -236,12 +239,29 @@ fun AdvancedDiagnosticsScreen(
                     if (probe.executed) {
                         HorizontalDivider(color = BorderSlate.copy(alpha = 0.6f))
                         TechStatusPill(
-                            label = if (probe.passed) "Prueba USB aprobada (no destructiva)" else "Prueba USB no completada",
+                            label = if (probe.lokeHandshakeVerified) {
+                                "Download Mode Loke OK (sin escritura)"
+                            } else if (probe.passed) {
+                                "Prueba USB aprobada (no destructiva)"
+                            } else {
+                                "Prueba USB no completada"
+                            },
                             accentColor = if (probe.passed) StatusCompatible else StatusWarning,
                             backgroundColor = if (probe.passed) StatusCompatibleBg else StatusWarningBg,
                             icon = if (probe.passed) Icons.Filled.CheckCircle else Icons.Filled.Warning
                         )
                         Text(probe.summaryMessage, style = MaterialTheme.typography.bodySmall)
+                        if (probe.usbFileDescriptor != null) {
+                            TelemetryRow("Descriptor USB (FD)", probe.usbFileDescriptor.toString(), monoValue = true)
+                        }
+                        if (probe.lokeHandshakeAttempted) {
+                            TelemetryRow(
+                                label = "Handshake Download Mode",
+                                value = if (probe.lokeHandshakeVerified) "ODIN -> ${probe.lokeResponseText} (Verificado)" else "Intentado sin respuesta LOKE",
+                                valueColor = if (probe.lokeHandshakeVerified) StatusCompatible else StatusWarning,
+                                monoValue = true
+                            )
+                        }
                         probe.technicalNotes.forEach { note ->
                             Text("• $note", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -250,7 +270,7 @@ fun AdvancedDiagnosticsScreen(
             }
         }
 
-        // Heimdall ARM64 Dependencies Card
+        // Heimdall ARM64 Dependencies & License Compliance Card
         if (heimdall != null) {
             item {
                 Surface(
@@ -264,20 +284,25 @@ fun AdvancedDiagnosticsScreen(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Filled.Terminal, contentDescription = "Heimdall ARM64", tint = ElectricBlue)
-                            Text("Dependencias Heimdall ARM64", style = MaterialTheme.typography.titleMedium)
+                            Text("Auditoría Heimdall ARM64 y Licencias", style = MaterialTheme.typography.titleMedium)
                         }
 
                         TelemetryRow("ABI del sistema", heimdall.supportedAbis.joinToString(), monoValue = true)
-                        TelemetryRow("Termux instalado", if (heimdall.termuxInstalled) "Sí (com.termux)" else "No detectado")
+                        TelemetryRow("Termux / Termux:API", "${if (heimdall.termuxInstalled) "Sí" else "No"} / ${if (heimdall.termuxApiInstalled) "Sí" else "No"}")
+                        TelemetryRow("Embebido NDK en APK", if (heimdall.ndkNativeBinaryBundled) "Sí (libheimdall.so)" else "No integrado en APK")
                         TelemetryRow("Binario heimdall", heimdall.heimdallBinaryPath ?: "No localizado", monoValue = true)
+                        TelemetryRow("Ejecución ARM64", heimdall.heimdallVersionOutput, monoValue = true)
                         TelemetryRow("libusb-1.0.so", heimdall.libUsbPath ?: "No localizada", monoValue = true)
                         TelemetryRow("Paquete en Downloads/Heimdall", if (heimdall.heimdallPackDownloaded) "Presente" else "No descargado")
                         TelemetryRow(
                             label = "Flasheo directo Android",
-                            value = if (heimdall.canFlashDirectlyFromAndroid) "Dependencias listas (sujeto a permiso USB)" else "No disponible desde Android",
+                            value = if (heimdall.canFlashDirectlyFromAndroid) "Verificado ARM64 (sujeto a USB)" else "No integrado como ejecutable",
                             valueColor = if (heimdall.canFlashDirectlyFromAndroid) StatusWarning else StatusError
                         )
 
+                        heimdall.licenseComplianceNotes.forEach { lic ->
+                            Text("• $lic", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         heimdall.blockingReasons.forEach { reason ->
                             Text("• $reason", style = MaterialTheme.typography.bodySmall, color = StatusWarning)
                         }
@@ -352,8 +377,48 @@ fun AdvancedDiagnosticsScreen(
                             }
                         }
 
+                        if (report.stageAndroidFeasibility.isNotEmpty()) {
+                            Text("Etapas ejecutables desde Android (1–10):", style = MaterialTheme.typography.titleSmall, color = ElectricBlueBright)
+                            report.stageAndroidFeasibility.forEach { st ->
+                                val isAndroidOnly = st.supportLevel == com.example.domain.model.StageAndroidSupportLevel.ANDROID_ONLY
+                                val isExperimental = st.supportLevel == com.example.domain.model.StageAndroidSupportLevel.ANDROID_HOST_OTG_EXPERIMENTAL ||
+                                    st.supportLevel == com.example.domain.model.StageAndroidSupportLevel.POST_ROOT_ANDROID
+                                val pillColor = when {
+                                    isAndroidOnly -> StatusCompatible
+                                    isExperimental -> StatusWarning
+                                    else -> StatusError
+                                }
+                                val pillBg = when {
+                                    isAndroidOnly -> StatusCompatibleBg
+                                    isExperimental -> StatusWarningBg
+                                    else -> StatusErrorBg
+                                }
+                                Surface(
+                                    shape = MaterialTheme.shapes.small,
+                                    color = DarkSlate,
+                                    border = BorderStroke(1.dp, BorderSlate)
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(st.stageTitle, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                                            TechStatusPill(
+                                                label = st.supportLevel.labelEs,
+                                                accentColor = pillColor,
+                                                backgroundColor = pillBg
+                                            )
+                                        }
+                                        Text(st.explanationEs, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+
                         if (report.firmwareAnalyses.isNotEmpty()) {
-                            Text("Análisis Combination / Stock Firmware:", style = MaterialTheme.typography.titleSmall)
+                            Text("Análisis Combination / Stock / LZ4:", style = MaterialTheme.typography.titleSmall)
                             report.firmwareAnalyses.forEach { fw ->
                                 Surface(
                                     shape = MaterialTheme.shapes.small,

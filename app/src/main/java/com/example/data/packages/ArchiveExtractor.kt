@@ -27,7 +27,7 @@ class ArchiveExtractor(
     private val context: Context,
     private val workspaceManager: WorkspaceManager
 ) {
-    private val supportedExtensions = setOf("zip", "rar", "tar", "md5", "img", "bat", "exe", "dll", "apk")
+    private val supportedExtensions = setOf("zip", "rar", "tar", "md5", "img", "lz4", "bat", "exe", "dll", "apk")
 
     suspend fun importFromUri(
         uri: Uri,
@@ -68,6 +68,9 @@ class ArchiveExtractor(
                                 }
                             } else null
                             records.add(storeAndRecordFile(innerFile, innerFile.name, activeDeviceFamily, md5Ok))
+                            if (innerExt == "lz4") {
+                                tryDecompressLz4AndRecord(innerFile, stagingDir, activeDeviceFamily, records, notes)
+                            }
                         }
                     }
                 }
@@ -89,9 +92,20 @@ class ArchiveExtractor(
                                 val innerExt = resolveExtension(inner.name)
                                 if (innerExt in supportedExtensions) {
                                     records.add(storeAndRecordFile(inner, inner.name, activeDeviceFamily, null))
+                                    if (innerExt == "lz4") {
+                                        tryDecompressLz4AndRecord(inner, stagingDir, activeDeviceFamily, records, notes)
+                                    }
                                 }
                             }
                         }
+                    }
+                }
+                ext == "lz4" -> {
+                    val headerInfo = Lz4FrameDecoder.inspectHeader(stagedFile)
+                    notes.add("${displayName}: ${headerInfo.detail}")
+                    records.add(storeAndRecordFile(stagedFile, displayName, activeDeviceFamily, null))
+                    if (headerInfo.isValidLz4Frame) {
+                        tryDecompressLz4AndRecord(stagedFile, stagingDir, activeDeviceFamily, records, notes)
                     }
                 }
                 ext == "rar" -> {
@@ -106,6 +120,26 @@ class ArchiveExtractor(
             ImportOutcome(records = records, notes = notes)
         } finally {
             stagingDir.deleteRecursively()
+        }
+    }
+
+    private fun tryDecompressLz4AndRecord(
+        lz4File: File,
+        stagingDir: File,
+        activeDeviceFamily: SupportedFamily?,
+        records: MutableList<ImportedPackageRecord>,
+        notes: MutableList<String>
+    ) {
+        val outName = if (lz4File.name.endsWith(".lz4", ignoreCase = true)) {
+            lz4File.name.dropLast(4)
+        } else {
+            "${lz4File.name}.out"
+        }
+        val outFile = File(File(stagingDir, "lz4_decoded"), outName)
+        val result = Lz4FrameDecoder.decompressToFile(lz4File, outFile)
+        notes.add("${lz4File.name} -> $outName: ${result.message}")
+        if (result.success && result.outputFile != null) {
+            records.add(storeAndRecordFile(result.outputFile, outName, activeDeviceFamily, md5Verified = null))
         }
     }
 

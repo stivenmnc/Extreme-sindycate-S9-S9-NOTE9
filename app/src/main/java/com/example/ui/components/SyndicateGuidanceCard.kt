@@ -92,10 +92,30 @@ fun SyndicateTechnicalGuidanceCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
+                        text = "Nivel de soporte: ${guidance.supportTier.labelEs}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ElectricBlueBright,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
                         text = guidance.bootloaderDiagnosisSummary,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    if (guidance.documentedCombinationPattern.isNotBlank()) {
+                        Text(
+                            text = "Combination requerido: ${guidance.documentedCombinationPattern}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ElectricBlue
+                        )
+                    }
+                    if (guidance.documentedBootSwapPattern.isNotBlank()) {
+                        Text(
+                            text = "BootSwap requerido: ${guidance.documentedBootSwapPattern}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusCompatible
+                        )
+                    }
                     HorizontalDivider(color = BorderSlate.copy(alpha = 0.5f))
                     guidance.bootloaderRevisionMatrix.forEach { row ->
                         Text(

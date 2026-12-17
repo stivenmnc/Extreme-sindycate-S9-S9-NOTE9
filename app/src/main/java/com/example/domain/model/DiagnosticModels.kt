@@ -7,6 +7,14 @@ enum class CompatibilityClassification(val labelEs: String) {
     INCOMPATIBLE("Incompatibilidad confirmada")
 }
 
+enum class SupportTier(val labelEs: String) {
+    DOCUMENTED_FULL("Compatibilidad documentada (requisitos completos)"),
+    DOCUMENTED_PARTIAL("Compatibilidad documentada parcial"),
+    EXPERIMENTAL("Compatibilidad experimental / no comprobada"),
+    CONFIRMED_INCOMPATIBLE("Incompatibilidad confirmada"),
+    UNVERIFIED_INPUT("Sin lectura de hardware suficiente")
+}
+
 enum class ConnectionMode(val labelEs: String) {
     LOCAL_DEVICE("Dispositivo local"),
     ADB_BRIDGE("ADB vía Bridge PC"),
@@ -33,6 +41,9 @@ data class OriginalSourceReference(
 )
 
 data class SyndicateTechnicalGuidance(
+    val supportTier: SupportTier = SupportTier.UNVERIFIED_INPUT,
+    val documentedCombinationPattern: String = "",
+    val documentedBootSwapPattern: String = "",
     val bootloaderDiagnosisSummary: String = "",
     val bootloaderRevisionMatrix: List<String> = emptyList(),
     val classificationLegend: List<String> = emptyList(),

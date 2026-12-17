@@ -140,6 +140,10 @@ class UsbOtgDiagnosticsManager(private val context: Context) {
             var descriptorBytes = 0
             var claimableCount = 0
             var bulkReady = false
+            var usbFd: Int? = null
+            var lokeAttempted = false
+            var lokeVerified = false
+            var lokeResp = ""
 
             val connection = runCatching { manager.openDevice(target) }.getOrNull()
             if (connection == null) {
@@ -154,6 +158,11 @@ class UsbOtgDiagnosticsManager(private val context: Context) {
             }
 
             try {
+                usbFd = runCatching { connection.fileDescriptor }.getOrNull()
+                if (usbFd != null && usbFd >= 0) {
+                    notes.add("Descriptor de archivo USB UsbManager obtenido (fd=$usbFd; compatible para libusb/termux-usb).")
+                }
+
                 val rawDesc = runCatching { connection.rawDescriptors }.getOrNull()
                 descriptorBytes = rawDesc?.size ?: 0
                 notes.add("Descriptores USB leídos sin escritura: $descriptorBytes bytes.")
@@ -162,28 +171,81 @@ class UsbOtgDiagnosticsManager(private val context: Context) {
                     notes.add("Serie USB reportada por descriptor: $serial")
                 }
 
+                var lokeInterface: android.hardware.usb.UsbInterface? = null
+                var lokeInEp: android.hardware.usb.UsbEndpoint? = null
+                var lokeOutEp: android.hardware.usb.UsbEndpoint? = null
+
                 for (i in 0 until target.interfaceCount) {
                     val iface = target.getInterface(i)
                     val claimed = runCatching { connection.claimInterface(iface, false) }.getOrDefault(false)
                     if (claimed) {
                         claimableCount++
-                        var hasIn = false
-                        var hasOut = false
+                        var inEp: android.hardware.usb.UsbEndpoint? = null
+                        var outEp: android.hardware.usb.UsbEndpoint? = null
                         for (epIdx in 0 until iface.endpointCount) {
                             val ep = iface.getEndpoint(epIdx)
                             if (ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK) {
-                                if (ep.direction == UsbConstants.USB_DIR_IN) hasIn = true
-                                if (ep.direction == UsbConstants.USB_DIR_OUT) hasOut = true
+                                if (ep.direction == UsbConstants.USB_DIR_IN) inEp = ep
+                                if (ep.direction == UsbConstants.USB_DIR_OUT) outEp = ep
                             }
                         }
-                        if (hasIn && hasOut) bulkReady = true
+                        if (inEp != null && outEp != null) {
+                            bulkReady = true
+                            // Prefer CDC Data interface (class 10) or first Bulk IN+OUT interface for Loke probe
+                            if (lokeInterface == null || iface.interfaceClass == UsbConstants.USB_CLASS_CDC_DATA) {
+                                lokeInterface = iface
+                                lokeInEp = inEp
+                                lokeOutEp = outEp
+                            }
+                        }
                         connection.releaseInterface(iface)
                     }
                 }
 
                 notes.add("Interfaces accesibles en prueba no destructiva: $claimableCount/${target.interfaceCount}.")
+
+                // Non-destructive Samsung Download Mode Loke handshake ("ODIN" -> "LOKE"):
+                // Strictly sends ONLY the 4-byte identification ping; NEVER begins flash session or writes partitions.
+                if (mapped.samsungMode == UsbSamsungMode.DOWNLOAD_MODE &&
+                    lokeInterface != null && lokeInEp != null && lokeOutEp != null
+                ) {
+                    lokeAttempted = true
+                    val claimedForLoke = runCatching { connection.claimInterface(lokeInterface, false) }.getOrDefault(false)
+                    if (claimedForLoke) {
+                        try {
+                            val ping = "ODIN".toByteArray(Charsets.US_ASCII)
+                            val sent = connection.bulkTransfer(lokeOutEp, ping, ping.size, 1200)
+                            if (sent == ping.size) {
+                                val rxBuf = ByteArray(16)
+                                val received = connection.bulkTransfer(lokeInEp, rxBuf, rxBuf.size, 1500)
+                                if (received > 0) {
+                                    val ascii = String(rxBuf, 0, received, Charsets.US_ASCII)
+                                    lokeResp = ascii
+                                    if (ascii.startsWith("LOKE")) {
+                                        lokeVerified = true
+                                        notes.add("Handshake Samsung Download Mode confirmado ('ODIN' -> 'LOKE', 0 particiones escritas).")
+                                    } else {
+                                        notes.add("Respuesta USB recibida tras 'ODIN': '$ascii' ($received bytes).")
+                                    }
+                                } else {
+                                    notes.add("Sin respuesta de lectura 'LOKE' en timeout USB ($received).")
+                                }
+                            } else {
+                                notes.add("No se pudo enviar ping 'ODIN' por endpoint Bulk OUT (resultado=$sent).")
+                            }
+                        } finally {
+                            runCatching { connection.releaseInterface(lokeInterface) }
+                        }
+                    } else {
+                        notes.add("No se pudo reclamar la interfaz CDC/Bulk para el ping 'ODIN' -> 'LOKE'.")
+                    }
+                } else if (mapped.samsungMode == UsbSamsungMode.DOWNLOAD_MODE) {
+                    notes.add("ADVERTENCIA: Download Mode (04E8:685D) detectado, pero sin interfaz Bulk IN/OUT reclamable para ping Loke.")
+                }
+
                 if (mapped.samsungMode == UsbSamsungMode.DOWNLOAD_MODE) {
-                    notes.add("ADVERTENCIA: Detectar Download Mode (04E8:685D) NO garantiza que Heimdall pueda flashear desde Android sin libusb/termux-usb ni verificación de bootloader.")
+                    notes.add("Comando OTG alternativo en Termux: ${mapped.termuxUsbCommand}")
+                    notes.add("IMPORTANTE: Incluso con 'ODIN' -> 'LOKE' verificado, Heimdall no flashea .tar.md5/.lz4 sin extraer ni garantiza compatibilidad total en sdm845.")
                 }
             } finally {
                 runCatching { connection.close() }
@@ -198,11 +260,18 @@ class UsbOtgDiagnosticsManager(private val context: Context) {
                 claimableInterfaceCount = claimableCount,
                 bulkEndpointsReady = bulkReady,
                 downloadModeDetected = mapped.samsungMode == UsbSamsungMode.DOWNLOAD_MODE,
+                lokeHandshakeAttempted = lokeAttempted,
+                lokeHandshakeVerified = lokeVerified,
+                lokeResponseText = lokeResp,
+                usbFileDescriptor = usbFd,
                 heimdallDirectFlashGuaranteed = false,
-                summaryMessage = if (passed) {
-                    "Comunicación USB no destructiva verificada (${mapped.vidPidHex} · ${mapped.samsungMode.labelEs})."
-                } else {
-                    "Dispositivo ${mapped.vidPidHex} detectado, pero las interfaces bulk no quedaron disponibles ($claimableCount reclamables)."
+                summaryMessage = when {
+                    passed && lokeVerified ->
+                        "Download Mode Samsung verificado por USB OTG ('ODIN' -> 'LOKE', ${mapped.vidPidHex}) sin escribir particiones."
+                    passed ->
+                        "Comunicación USB no destructiva verificada (${mapped.vidPidHex} · ${mapped.samsungMode.labelEs})."
+                    else ->
+                        "Dispositivo ${mapped.vidPidHex} detectado, pero las interfaces bulk no quedaron disponibles ($claimableCount reclamables)."
                 },
                 technicalNotes = notes,
                 timestampMillis = System.currentTimeMillis()
@@ -248,6 +317,8 @@ class UsbOtgDiagnosticsManager(private val context: Context) {
             "Requiere permiso USB"
         }
 
+        val termuxCmd = "termux-usb -r -e \"./heimdall detect\" ${device.deviceName}"
+
         return UsbOtgDeviceInfo(
             deviceName = device.deviceName,
             vendorId = device.vendorId,
@@ -261,7 +332,8 @@ class UsbOtgDiagnosticsManager(private val context: Context) {
             samsungMode = mode,
             hasPermission = hasPerm,
             interfaceCount = device.interfaceCount,
-            interfaces = interfaces
+            interfaces = interfaces,
+            termuxUsbCommand = termuxCmd
         )
     }
 }

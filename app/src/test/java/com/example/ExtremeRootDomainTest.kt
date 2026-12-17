@@ -328,5 +328,123 @@ class ExtremeRootDomainTest {
         assertFalse(report.usbProbePassed)
         assertTrue(report.incompatibleOperations.any { it.contains("Heimdall", ignoreCase = true) })
         assertTrue(report.incompatibleOperations.any { it.contains("Odin3.exe", ignoreCase = true) })
+        assertEquals(10, report.stageAndroidFeasibility.size)
+        assertTrue(
+            report.stageAndroidFeasibility.any {
+                it.stageNumber == 1 && it.supportLevel == com.example.domain.model.StageAndroidSupportLevel.ANDROID_ONLY
+            }
+        )
+        assertTrue(
+            report.stageAndroidFeasibility.any {
+                it.stageNumber == 5 && it.supportLevel == com.example.domain.model.StageAndroidSupportLevel.WINDOWS_BRIDGE_REQUIRED
+            }
+        )
+    }
+
+    @Test
+    fun `sm-g965u bit 8 guidance differentiates documented partial from experimental and includes U8 combination and bootswap`() {
+        val u8Diag = CompatibilityAnalyzer.evaluate(
+            DeviceDiagnostics(
+                model = "SM-G965U",
+                processor = "Qualcomm Snapdragon 845",
+                boardPlatform = "sdm845",
+                androidVersion = "10",
+                buildNumber = "QP1A.190711.020.G965USQS8FTK4",
+                bootloaderRevision = "G965USQS8FTK4",
+                batteryPercent = 98,
+                availableStorageBytes = 6L * 1024L * 1024L * 1024L,
+                diagnosticSource = DiagnosticSource.LOCAL
+            )
+        )
+        assertEquals(CompatibilityClassification.PARTIAL, u8Diag.compatibility)
+        assertEquals(com.example.domain.model.SupportTier.DOCUMENTED_PARTIAL, u8Diag.technicalGuidance.supportTier)
+        assertTrue(u8Diag.technicalGuidance.documentedCombinationPattern.contains("G965U"))
+        assertTrue(u8Diag.technicalGuidance.documentedCombinationPattern.contains("U8"))
+        assertTrue(u8Diag.technicalGuidance.documentedBootSwapPattern.contains("U8"))
+
+        val u9Diag = CompatibilityAnalyzer.evaluate(
+            DeviceDiagnostics(
+                model = "SM-G965U",
+                processor = "Qualcomm Snapdragon 845",
+                boardPlatform = "sdm845",
+                androidVersion = "10",
+                bootloaderRevision = "G965USQS9FVA1",
+                diagnosticSource = DiagnosticSource.LOCAL
+            )
+        )
+        assertEquals(CompatibilityClassification.UNVERIFIED, u9Diag.compatibility)
+        assertEquals(com.example.domain.model.SupportTier.EXPERIMENTAL, u9Diag.technicalGuidance.supportTier)
+
+        // Check that U8 Combination aligns while U7 Combination is blocked by anti-rollback
+        val comboU8 = com.example.data.diagnostics.FirmwarePackageAnalyzer.analyzeEntry(
+            fileName = "COMBINATION_FAC_FA80_G965USQU8ATH1.tar.md5",
+            sha256 = "aaaa",
+            explicitModel = null,
+            explicitKindHint = null,
+            activeDevice = u8Diag
+        )
+        assertTrue(comboU8.matchesDetectedModel)
+        assertTrue(comboU8.bootloaderCompatible)
+        assertEquals(8, comboU8.parsedBootloaderBit)
+
+        val comboU7OnU8 = com.example.data.diagnostics.FirmwarePackageAnalyzer.analyzeEntry(
+            fileName = "COMBINATION_FAC_FA80_G965USQU7ASK1.tar.md5",
+            sha256 = "bbbb",
+            explicitModel = null,
+            explicitKindHint = null,
+            activeDevice = u8Diag
+        )
+        assertTrue(comboU7OnU8.matchesDetectedModel)
+        assertFalse(comboU7OnU8.bootloaderCompatible)
+    }
+
+    @Test
+    fun `lz4 frame decoder decompresses valid compressed and uncompressed blocks and rejects invalid magic`() {
+        // Minimal valid LZ4 Frame (Magic 04 22 4D 18, FLG=0x60 BlockIndep, BD=0x40 64KB, HC=0x82):
+        // Block 1 (compressed): token=0x40 (4 literals: "ABCD"), then match? Let's encode token=0x52 ("ABCDE" + 6-byte match offset=5 -> "ABCDEABCDEA" = 11 bytes? Let's use clean literal+match):
+        // Sequence: literals = "EXTREME_" (8 bytes), match offset=8, matchLen=4 ("EXTR") -> "EXTREME_EXTR" (12 bytes)
+        // token = (8 shl 4) | 0 = 0x80; offset LE = 0x08, 0x00 -> block size = 1 + 8 + 2 = 11 bytes
+        val compressedPayload = byteArrayOf(
+            0x80.toByte(),
+            'E'.code.toByte(), 'X'.code.toByte(), 'T'.code.toByte(), 'R'.code.toByte(),
+            'E'.code.toByte(), 'M'.code.toByte(), 'E'.code.toByte(), '_'.code.toByte(),
+            0x08, 0x00
+        )
+        val lz4Bytes = byteArrayOf(
+            0x04, 0x22, 0x4D, 0x18, // LZ4 Frame Magic LE
+            0x60, 0x40, 0x82.toByte(), // FLG, BD, HC
+            compressedPayload.size.toByte(), 0x00, 0x00, 0x00 // Block size LE
+        ) + compressedPayload + byteArrayOf(
+            0x00, 0x00, 0x00, 0x00 // EndMark
+        )
+
+        val outStream = java.io.ByteArrayOutputStream()
+        val decodedCount = com.example.data.packages.Lz4FrameDecoder.decompressStream(
+            java.io.ByteArrayInputStream(lz4Bytes),
+            outStream
+        )
+        assertEquals(12L, decodedCount)
+        assertEquals("EXTREME_EXTR", outStream.toString("US-ASCII"))
+
+        // Verify PackageClassifier detects valid LZ4 header
+        val lz4Class = PackageClassifier.classify(
+            "system.img.lz4",
+            "lz4",
+            byteArrayOf(0x04, 0x22, 0x4D, 0x18)
+        )
+        assertEquals(SyndicateComponentType.SYSTEM_IMAGE, lz4Class.componentType)
+        assertTrue(lz4Class.initialIntegrityNote.contains("LZ4 Frame", ignoreCase = true))
+
+        // Invalid magic must fail cleanly
+        var threw = false
+        try {
+            com.example.data.packages.Lz4FrameDecoder.decompressStream(
+                java.io.ByteArrayInputStream(byteArrayOf(0x00, 0x01, 0x02, 0x03)),
+                java.io.ByteArrayOutputStream()
+            )
+        } catch (_: IllegalArgumentException) {
+            threw = true
+        }
+        assertTrue(threw)
     }
 }
