@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.Modifier
 import com.example.domain.model.DownloadCatalogItem
+import com.example.ui.AdvancedDiagnosticsViewModel
 import com.example.ui.DownloadCenterViewModel
 import com.example.ui.ExtremeRootApp
 import com.example.ui.ExtremeRootViewModel
@@ -25,6 +26,7 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: ExtremeRootViewModel by viewModels()
     private val downloadViewModel: DownloadCenterViewModel by viewModels()
+    private val diagnosticsViewModel: AdvancedDiagnosticsViewModel by viewModels()
     private var pendingUsbOtgTarget: DownloadCatalogItem? = null
 
     private val openPackagesLauncher = registerForActivityResult(
@@ -53,6 +55,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val exportReadinessLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) {
+            diagnosticsViewModel.exportTechnicalReportToUri(uri)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -66,6 +76,7 @@ class MainActivity : ComponentActivity() {
                     ExtremeRootApp(
                         viewModel = viewModel,
                         downloadViewModel = downloadViewModel,
+                        diagnosticsViewModel = diagnosticsViewModel,
                         onRequestPackageImport = {
                             openPackagesLauncher.launch(arrayOf("*/*"))
                         },
@@ -76,6 +87,10 @@ class MainActivity : ComponentActivity() {
                         onRequestLogExport = {
                             val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
                             exportLogsLauncher.launch("extremeroot_logs_$stamp.txt")
+                        },
+                        onRequestReadinessExport = {
+                            val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                            exportReadinessLauncher.launch("readiness_report_$stamp.txt")
                         }
                     )
                 }

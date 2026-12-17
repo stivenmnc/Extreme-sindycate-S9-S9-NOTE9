@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -40,6 +41,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.domain.model.DownloadCatalogItem
 import com.example.ui.components.FlashConfirmationDialog
+import com.example.ui.screens.AdvancedDiagnosticsScreen
 import com.example.ui.screens.BridgeScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DownloadCenterScreen
@@ -60,6 +62,7 @@ sealed class ExtremeDestination(
     data object Downloads : ExtremeDestination("downloads", "Descargas", Icons.Filled.CloudDownload)
     data object Packages : ExtremeDestination("packages", "Paquetes", Icons.Filled.FolderZip)
     data object Procedure : ExtremeDestination("procedure", "Asistente", Icons.Filled.Build)
+    data object AdvancedDiagnostics : ExtremeDestination("diagnostics3", "Diag 3.0", Icons.Filled.Radar)
     data object Bridge : ExtremeDestination("bridge", "Bridge PC", Icons.Filled.Computer)
     data object Logs : ExtremeDestination("logs", "Registros", Icons.Filled.Description)
 }
@@ -68,12 +71,15 @@ sealed class ExtremeDestination(
 fun ExtremeRootApp(
     viewModel: ExtremeRootViewModel,
     downloadViewModel: DownloadCenterViewModel,
+    diagnosticsViewModel: AdvancedDiagnosticsViewModel,
     onRequestPackageImport: () -> Unit,
     onRequestUsbOtgImport: (DownloadCatalogItem) -> Unit,
-    onRequestLogExport: () -> Unit
+    onRequestLogExport: () -> Unit,
+    onRequestReadinessExport: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val downloadState by downloadViewModel.uiState.collectAsStateWithLifecycle()
+    val advState by diagnosticsViewModel.uiState.collectAsStateWithLifecycle()
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -92,6 +98,7 @@ fun ExtremeRootApp(
             ExtremeDestination.Downloads,
             ExtremeDestination.Packages,
             ExtremeDestination.Procedure,
+            ExtremeDestination.AdvancedDiagnostics,
             ExtremeDestination.Bridge,
             ExtremeDestination.Logs
         )
@@ -117,6 +124,14 @@ fun ExtremeRootApp(
         if (!msg.isNullOrBlank()) {
             snackbarHostState.showSnackbar(msg)
             downloadViewModel.clearSnackbar()
+        }
+    }
+
+    LaunchedEffect(advState.snackbarMessage) {
+        val msg = advState.snackbarMessage
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            diagnosticsViewModel.clearSnackbar()
         }
     }
 
@@ -235,6 +250,17 @@ fun ExtremeRootApp(
                             },
                             onOpenBridgePc = { navigateTo(ExtremeDestination.Bridge.route) },
                             onOpenDownloadCenter = { navigateTo(ExtremeDestination.Downloads.route) },
+                            onOpenAdvancedDiagnostics = {
+                                diagnosticsViewModel.generateReadinessReport(
+                                    activeDevice = state.diagnostics,
+                                    bridgeStatus = state.bridgeStatus,
+                                    importedPackages = state.importedPackages,
+                                    downloadedItems = downloadState.catalogItems,
+                                    packageReport = state.verificationReport,
+                                    saveToWorkspaceLogs = false
+                                )
+                                navigateTo(ExtremeDestination.AdvancedDiagnostics.route)
+                            },
                             onDetectDevice = { viewModel.detectDevice(preferBridge = true) },
                             onImportSyndicate = { onRequestPackageImport() },
                             onVerifyFiles = {
@@ -292,6 +318,34 @@ fun ExtremeRootApp(
                         )
                     }
 
+                    composable(ExtremeDestination.AdvancedDiagnostics.route) {
+                        AdvancedDiagnosticsScreen(
+                            state = advState,
+                            onRefreshScan = { diagnosticsViewModel.refreshUsbAndHeimdall() },
+                            onRequestUsbPermission = { diagnosticsViewModel.requestUsbPermission(it) },
+                            onRunNonDestructiveProbe = {
+                                diagnosticsViewModel.runNonDestructiveUsbTest(
+                                    activeDevice = state.diagnostics,
+                                    bridgeStatus = state.bridgeStatus,
+                                    importedPackages = state.importedPackages,
+                                    downloadedItems = downloadState.catalogItems,
+                                    packageReport = state.verificationReport
+                                )
+                            },
+                            onGenerateReport = {
+                                diagnosticsViewModel.generateReadinessReport(
+                                    activeDevice = state.diagnostics,
+                                    bridgeStatus = state.bridgeStatus,
+                                    importedPackages = state.importedPackages,
+                                    downloadedItems = downloadState.catalogItems,
+                                    packageReport = state.verificationReport,
+                                    saveToWorkspaceLogs = true
+                                )
+                            },
+                            onExportReport = onRequestReadinessExport
+                        )
+                    }
+
                     composable(ExtremeDestination.Packages.route) {
                         PackagesScreen(
                             state = state,
@@ -306,7 +360,21 @@ fun ExtremeRootApp(
                     composable(ExtremeDestination.Procedure.route) {
                         ProcedureScreen(
                             state = state,
-                            onExecuteStage = { viewModel.requestStageExecution(it) }
+                            onExecuteStage = { stage ->
+                                // Require non-destructive USB probe or active Bridge USB/ADB before flashing stages
+                                val usbOrBridgeVerified = advState.usbProbeResult.passed ||
+                                    (state.bridgeStatus.isConnected && state.bridgeStatus.adbAvailable)
+                                if (stage.requiresFlashConfirmation && !usbOrBridgeVerified) {
+                                    diagnosticsViewModel.runNonDestructiveUsbTest(
+                                        activeDevice = state.diagnostics,
+                                        bridgeStatus = state.bridgeStatus,
+                                        importedPackages = state.importedPackages,
+                                        downloadedItems = downloadState.catalogItems,
+                                        packageReport = state.verificationReport
+                                    )
+                                }
+                                viewModel.requestStageExecution(stage)
+                            }
                         )
                     }
 

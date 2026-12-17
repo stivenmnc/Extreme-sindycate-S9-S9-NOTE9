@@ -178,4 +178,83 @@ class ExtremeRootDomainTest {
         assertTrue(batItem.isUnknownExecutable)
         assertEquals(com.example.domain.model.DownloadVerificationState.QUARANTINED, batItem.verificationState)
     }
+
+    @Test
+    fun `firmware package analyzer detects combination bootloader mismatch and model alignment`() {
+        val activeDevice = CompatibilityAnalyzer.evaluate(
+            DeviceDiagnostics(
+                model = "SM-G965U",
+                processor = "Qualcomm Snapdragon 845",
+                boardPlatform = "sdm845",
+                androidVersion = "10",
+                bootloaderRevision = "G965USQU7CSK1",
+                adbConnectionState = "Conectado (device)",
+                batteryPercent = 80,
+                availableStorageBytes = 10L * 1024L * 1024L * 1024L,
+                diagnosticSource = DiagnosticSource.ADB_BRIDGE
+            )
+        )
+
+        val validCombo = com.example.data.diagnostics.FirmwarePackageAnalyzer.analyzeEntry(
+            fileName = "COMBINATION_FAC_FA80_G965USQU7ASK1.tar.md5",
+            sha256 = "0000",
+            explicitModel = null,
+            explicitKindHint = null,
+            activeDevice = activeDevice
+        )
+        assertTrue(validCombo.matchesDetectedModel)
+        assertTrue(validCombo.bootloaderCompatible)
+        assertEquals(7, validCombo.parsedBootloaderBit)
+
+        val mismatchedCombo = com.example.data.diagnostics.FirmwarePackageAnalyzer.analyzeEntry(
+            fileName = "COMBINATION_FAC_FA80_G965USQU5ARI1.tar.md5",
+            sha256 = "1111",
+            explicitModel = null,
+            explicitKindHint = null,
+            activeDevice = activeDevice
+        )
+        assertTrue(mismatchedCombo.matchesDetectedModel)
+        assertFalse(mismatchedCombo.bootloaderCompatible)
+    }
+
+    @Test
+    fun `device readiness report lists incompatible operations accurately when usb probe not passed`() {
+        val activeDevice = CompatibilityAnalyzer.evaluate(
+            DeviceDiagnostics(
+                model = "SM-G965U",
+                processor = "Qualcomm Snapdragon 845",
+                boardPlatform = "sdm845",
+                androidVersion = "10",
+                bootloaderRevision = "G965USQU7CSK1",
+                diagnosticSource = DiagnosticSource.LOCAL
+            )
+        )
+        val heimdall = com.example.domain.model.HeimdallDependencyStatus(
+            isArm64Device = true,
+            supportedAbis = listOf("arm64-v8a"),
+            usbHostSupported = true,
+            termuxInstalled = false,
+            heimdallBinaryFound = false,
+            heimdallBinaryPath = null,
+            libUsbFound = false,
+            libUsbPath = null,
+            heimdallPackDownloaded = false,
+            canFlashDirectlyFromAndroid = false,
+            blockingReasons = listOf("Binario heimdall no localizado"),
+            readinessSummary = "Heimdall no listo"
+        )
+        val report = com.example.data.diagnostics.DeviceReadinessReportGenerator.generate(
+            activeDevice = activeDevice,
+            bridgeStatus = com.example.domain.model.BridgeStatus(),
+            usbDevices = emptyList(),
+            usbProbe = com.example.domain.model.UsbCommunicationTestResult(),
+            heimdallStatus = heimdall,
+            importedPackages = emptyList(),
+            downloadedItems = emptyList(),
+            packageReport = null
+        )
+        assertFalse(report.usbProbePassed)
+        assertTrue(report.incompatibleOperations.any { it.contains("Heimdall", ignoreCase = true) })
+        assertTrue(report.incompatibleOperations.any { it.contains("Odin3.exe", ignoreCase = true) })
+    }
 }

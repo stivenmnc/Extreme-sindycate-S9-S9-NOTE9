@@ -81,7 +81,14 @@ ExtremeRoot/
 
 ---
 
-## 5. Conexión entre Android y Windows
+## 5. Advanced Diagnostics 3.0 y Device Readiness Report
+- **Detección USB OTG**: identifica dispositivos Samsung (`VID 04E8`, `PID 685D` Download Mode, `6860` MTP+ADB, `6865/6866` Modem/ADB) automáticamente.
+- **Prueba de comunicación USB no destructiva**: lee descriptores USB e interfaces bulk tras conceder permiso OTG, sin escribir particiones ni asumir que Download Mode habilita flasheo directo con Heimdall.
+- **Análisis Combination / Stock y Heimdall ARM64**: compara modelos y bits binarios del bootloader, verifica `arm64-v8a` / `heimdall` / `libusb` / Termux y genera el **DEVICE READINESS REPORT** exportable en `ExtremeRoot/Logs/`.
+
+---
+
+## 6. Conexión entre Android y Windows
 - **Por cable USB (Recomendado)**:
   1. Activa **Depuración USB** en el Samsung y autoriza la huella RSA del PC.
   2. En `ExtremeRoot Bridge` pulsa **Activar USB adb reverse**.

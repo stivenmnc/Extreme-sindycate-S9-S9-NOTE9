@@ -68,6 +68,7 @@ fun DashboardScreen(
     onConnectSamsung: () -> Unit,
     onOpenBridgePc: () -> Unit,
     onOpenDownloadCenter: () -> Unit,
+    onOpenAdvancedDiagnostics: () -> Unit,
     onDetectDevice: () -> Unit,
     onImportSyndicate: () -> Unit,
     onVerifyFiles: () -> Unit,
@@ -384,6 +385,27 @@ fun DashboardScreen(
                             )
                             Spacer(modifier = Modifier.size(6.dp))
                             Text("DOWNLOAD CENTER 2.0", fontWeight = FontWeight.Bold)
+                        }
+
+                        Button(
+                            onClick = onOpenAdvancedDiagnostics,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("btn_open_advanced_diagnostics"),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = DarkSlate,
+                                contentColor = ElectricBlueBright
+                            ),
+                            border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.65f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Radar,
+                                contentDescription = "Abrir Advanced Diagnostics 3.0",
+                                tint = ElectricBlue
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text("ADVANCED DIAGNOSTICS 3.0", fontWeight = FontWeight.Bold)
                         }
 
                         Row(
