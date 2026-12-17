@@ -127,25 +127,25 @@ object FirmwarePackageAnalyzer {
         }
 
         val deviceBit = activeDevice.bootloaderBinaryBit
-        val maxBit = when (SupportedFamily.fromModel(parsedModel ?: activeDevice.model)) {
-            SupportedFamily.S9, SupportedFamily.S9_PLUS -> 7
-            SupportedFamily.NOTE9 -> 5
-            null -> 7
-        }
+        val targetFam = SupportedFamily.fromModel(parsedModel ?: activeDevice.model)
+        val documentedMaxBit = targetFam?.let { CompatibilityAnalyzer.documentedRangeFor(it).last } ?: 8
+        val unverifiedMaxBit = targetFam?.let { CompatibilityAnalyzer.unverifiedUpperRangeFor(it).last } ?: 9
 
         val (blCompatible, verdict) = when {
             !matchesModel && parsedModel != null && deviceExact != null ->
-                false to "Incompatible: archivo de $parsedModel no corresponde a ${deviceExact.modelCode}."
+                false to "Incompatibilidad confirmada: archivo de $parsedModel no corresponde a ${deviceExact.modelCode}."
             deviceBit != null && parsedBit != null && kind == AnalyzedFirmwareKind.COMBINATION && parsedBit != deviceBit ->
-                false to "Bootloader incompatible: Combination U$parsedBit distinto al dispositivo U$deviceBit."
+                false to "Bootloader incompatible: Combination U$parsedBit distinto al dispositivo U$deviceBit (anti-rollback / sin coincidencia exacta)."
             deviceBit != null && parsedBit != null && parsedBit < deviceBit ->
-                false to "Degradación bloqueada: el dispositivo está en U$deviceBit y el firmware es U$parsedBit."
-            parsedBit != null && parsedBit > maxBit ->
-                false to "Bootloader U$parsedBit supera el límite soportado (<= U$maxBit)."
+                false to "Degradación bloqueada (anti-rollback): el dispositivo está en U$deviceBit y el firmware es U$parsedBit."
+            parsedBit != null && parsedBit > unverifiedMaxBit ->
+                false to "Incompatibilidad confirmada: bootloader U$parsedBit supera las revisiones conocidas (<= U$unverifiedMaxBit)."
+            parsedBit != null && parsedBit > documentedMaxBit ->
+                false to "Compatibilidad no comprobada para Bit U$parsedBit: supera el rango documentado U$documentedMaxBit; verifica soporte exacto BootSwap en XDA."
             matchesModel && parsedBit != null ->
-                true to "Compatible con ${parsedModel ?: activeDevice.model} (Bootloader U$parsedBit)."
+                true to "Compatible con ${parsedModel ?: activeDevice.model} (Bootloader U$parsedBit dentro de U1–U$documentedMaxBit)."
             matchesModel ->
-                true to "Coincide con modelo; verifica bit de bootloader antes de flashear."
+                true to "Coincide con modelo; verifica el bit de bootloader antes de flashear."
             else ->
                 false to "No se puede confirmar compatibilidad sin modelo exacto."
         }

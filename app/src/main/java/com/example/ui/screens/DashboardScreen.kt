@@ -47,6 +47,7 @@ import com.example.domain.model.CompatibilityClassification
 import com.example.ui.ExtremeRootUiState
 import com.example.ui.components.CompatibilityBadge
 import com.example.ui.components.RootVerificationCard
+import com.example.ui.components.SyndicateTechnicalGuidanceCard
 import com.example.ui.components.TechStatusPill
 import com.example.ui.components.TelemetryRow
 import com.example.ui.components.formatBytes
@@ -231,7 +232,8 @@ fun DashboardScreen(
                                     valueColor = when (diag.compatibility) {
                                         CompatibilityClassification.INCOMPATIBLE -> StatusError
                                         CompatibilityClassification.COMPATIBLE -> StatusCompatible
-                                        else -> MaterialTheme.colorScheme.onSurface
+                                        CompatibilityClassification.PARTIAL -> StatusWarning
+                                        CompatibilityClassification.UNVERIFIED -> ElectricBlueBright
                                     }
                                 )
                                 TelemetryRow(label = "Conexión ADB", value = diag.adbConnectionState)
@@ -287,6 +289,11 @@ fun DashboardScreen(
                         }
                     }
                 }
+            }
+
+            // Real Extreme Syndicate Bootloader / Architecture / Heimdall OTG Technical Analysis
+            item {
+                SyndicateTechnicalGuidanceCard(guidance = diag.technicalGuidance)
             }
 
             // 7 Core Action Controls from Section 9

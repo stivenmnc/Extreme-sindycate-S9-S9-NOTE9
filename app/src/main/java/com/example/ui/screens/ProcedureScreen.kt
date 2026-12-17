@@ -101,10 +101,22 @@ fun ProcedureScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val pillAccent = when (diag.compatibility) {
+                            com.example.domain.model.CompatibilityClassification.COMPATIBLE -> StatusCompatible
+                            com.example.domain.model.CompatibilityClassification.PARTIAL -> StatusWarning
+                            com.example.domain.model.CompatibilityClassification.UNVERIFIED -> ElectricBlue
+                            com.example.domain.model.CompatibilityClassification.INCOMPATIBLE -> StatusError
+                        }
+                        val pillBg = when (diag.compatibility) {
+                            com.example.domain.model.CompatibilityClassification.COMPATIBLE -> StatusCompatibleBg
+                            com.example.domain.model.CompatibilityClassification.PARTIAL -> StatusWarningBg
+                            com.example.domain.model.CompatibilityClassification.UNVERIFIED -> DarkSlate
+                            com.example.domain.model.CompatibilityClassification.INCOMPATIBLE -> StatusErrorBg
+                        }
                         TechStatusPill(
                             label = diag.compatibility.labelEs,
-                            accentColor = if (diag.isCompatibleForAutomation) StatusCompatible else StatusError,
-                            backgroundColor = if (diag.isCompatibleForAutomation) StatusCompatibleBg else StatusErrorBg
+                            accentColor = pillAccent,
+                            backgroundColor = pillBg
                         )
                         TechStatusPill(
                             label = if (state.bridgeStatus.isConnected) "Bridge OK" else "Bridge Off",

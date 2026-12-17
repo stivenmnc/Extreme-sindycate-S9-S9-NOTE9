@@ -4,12 +4,26 @@ import com.example.domain.model.BootloaderInfo
 import com.example.domain.model.CompatibilityClassification
 import com.example.domain.model.DeviceDiagnostics
 import com.example.domain.model.DiagnosticSource
+import com.example.domain.model.OriginalSourceReference
 import com.example.domain.model.SupportedFamily
+import com.example.domain.model.SyndicateArchitectureStep
+import com.example.domain.model.SyndicateTechnicalGuidance
+import java.util.Locale
 
 object CompatibilityAnalyzer {
 
     private const val MIN_RECOMMENDED_STORAGE_BYTES = 6L * 1024L * 1024L * 1024L // 6 GB
     private const val MIN_SAFE_BATTERY_PERCENT = 50
+
+    fun documentedRangeFor(family: SupportedFamily): IntRange = when (family) {
+        SupportedFamily.S9, SupportedFamily.S9_PLUS -> 1..8
+        SupportedFamily.NOTE9 -> 1..5
+    }
+
+    fun unverifiedUpperRangeFor(family: SupportedFamily): IntRange = when (family) {
+        SupportedFamily.S9, SupportedFamily.S9_PLUS -> 9..9
+        SupportedFamily.NOTE9 -> 6..9
+    }
 
     fun parseBootloaderRevision(bootloaderRaw: String?): BootloaderInfo {
         val cleaned = bootloaderRaw?.trim()?.uppercase().orEmpty()
@@ -22,8 +36,8 @@ object CompatibilityAnalyzer {
             )
         }
 
-        // Typical Samsung S9/S9+/Note9 Snapdragon bootloader string:
-        // e.g., G965USQS9FVA1, G960U1UEU7CSK1, N960USQU4DTF1
+        // Standard Samsung S9/S9+/Note9 Snapdragon bootloader string:
+        // e.g., G965USQS8FTK4, G960U1UEU7CSK1, N960USQU4DTF1
         val regex = Regex("""^([GN]96[05](?:U1|U|W))[A-Z0-9]{2}([US])([0-9A-Z])[A-Z0-9]{4}$""")
         val match = regex.find(cleaned)
         if (match != null) {
@@ -38,7 +52,6 @@ object CompatibilityAnalyzer {
             )
         }
 
-        // Fallback for slightly non-standard 12-14 char Samsung PDA/BL formats
         if (cleaned.length >= 10) {
             val idx = cleaned.length - 5
             val candidate = cleaned[idx]
@@ -72,10 +85,11 @@ object CompatibilityAnalyzer {
     fun evaluate(raw: DeviceDiagnostics): DeviceDiagnostics {
         if (raw.diagnosticSource == DiagnosticSource.NONE || raw.model == "Desconocido") {
             return raw.copy(
-                compatibility = CompatibilityClassification.UNDETERMINED,
+                compatibility = CompatibilityClassification.UNVERIFIED,
                 compatibilityReasons = listOf(
-                    "No hay lectura de hardware disponible. Ejecuta 'Detectar dispositivo' o conecta por ExtremeRoot Bridge."
-                )
+                    "Compatibilidad no comprobada: aún no hay lectura real de hardware. Ejecuta 'Detectar dispositivo' o conecta ExtremeRoot Bridge / USB OTG."
+                ),
+                technicalGuidance = buildTechnicalGuidance(raw, null, null, null)
             )
         }
 
@@ -86,21 +100,24 @@ object CompatibilityAnalyzer {
         val reasons = mutableListOf<String>()
         val securityNotes = mutableListOf<String>()
 
-        // 1. Check strict model whitelist
+        // 1. Confirmed Hardware / Model Incompatibility
         if (exactModel == null || family == null) {
             reasons.add(
-                "Modelo '$normalizedModel' no pertenece a los perfiles soportados (SM-G960U/U1/W, SM-G965U/U1/W, SM-N960U/U1/W)."
+                "Incompatibilidad confirmada: el modelo '$normalizedModel' no pertenece a los perfiles norteamericanos/canadienses Snapdragon (SM-G960U/U1/W, SM-G965U/U1/W, SM-N960U/U1/W)."
             )
             return raw.copy(
                 detectedFamily = null,
                 bootloaderBinaryBit = blInfo.binaryVersion,
                 compatibility = CompatibilityClassification.INCOMPATIBLE,
                 compatibilityReasons = reasons,
-                securityNotes = listOf("Bloqueo activo: Extreme Syndicate solo opera en variantes Snapdragon norteamericanas/canadienses específicas.")
+                securityNotes = listOf(
+                    "Bloqueo activo: los archivos Combination, BootSwap y System/Vendor de Extreme Syndicate son exclusivos de variantes Snapdragon U/U1/W."
+                ),
+                technicalGuidance = buildTechnicalGuidance(raw, null, null, blInfo.binaryVersion)
             )
         }
 
-        // 2. Check Snapdragon 845 SoC (never declare compatible solely from Snapdragon!)
+        // 2. Confirmed SoC Incompatibility (e.g., Exynos 9810)
         val platformText = "${raw.processor} ${raw.boardPlatform}".lowercase()
         val isSnapdragon845 = platformText.contains("sdm845") ||
             platformText.contains("qcom") ||
@@ -109,101 +126,280 @@ object CompatibilityAnalyzer {
 
         if (!isSnapdragon845) {
             reasons.add(
-                "Procesador '${raw.processor}' (${raw.boardPlatform}) no corresponde a Qualcomm Snapdragon 845 (sdm845). Posible variante Exynos."
+                "Incompatibilidad confirmada: el procesador '${raw.processor}' (${raw.boardPlatform}) no es Qualcomm Snapdragon 845 (sdm845)."
             )
             return raw.copy(
                 detectedFamily = family,
                 bootloaderBinaryBit = blInfo.binaryVersion,
                 compatibility = CompatibilityClassification.INCOMPATIBLE,
                 compatibilityReasons = reasons,
-                securityNotes = listOf("Los archivos Extreme Syndicate no son compatibles con placas Exynos o desconocidas.")
+                securityNotes = listOf(
+                    "Extreme Syndicate no aplica a variantes Exynos (SM-G96xF/N) ni a otros chipsets; en Exynos existe desbloqueo OEM/TWRP tradicional, distinto a este método."
+                ),
+                technicalGuidance = buildTechnicalGuidance(raw, family, exactModel, blInfo.binaryVersion)
             )
         }
 
-        // 3. Bootloader binary revision verification (anti-rollback protection)
+        // 3. Unknown Bootloader -> UNVERIFIED (never declare incompatible or compatible without reading bit)
         val blBit = blInfo.binaryVersion
         if (blBit == null) {
             reasons.add(
-                "No se pudo determinar la revisión binaria del bootloader (${raw.bootloaderRevision}). Conecta el teléfono por ADB mediante ExtremeRoot Bridge para leer ro.bootloader."
+                "Compatibilidad no comprobada: no se pudo determinar el bit binario de bootloader (${raw.bootloaderRevision}). Conecta por ADB (Bridge PC o Termux OTG) para leer ro.bootloader."
             )
             return raw.copy(
                 detectedFamily = family,
                 bootloaderBinaryBit = null,
-                compatibility = CompatibilityClassification.UNDETERMINED,
+                compatibility = CompatibilityClassification.UNVERIFIED,
                 compatibilityReasons = reasons,
-                securityNotes = listOf("Nunca se debe asumir compatibilidad sin conocer la revisión exacta del bootloader.")
+                securityNotes = listOf(
+                    "Verificación obligatoria: nunca se permite flashear Combination o BootSwap sin conocer el bit exacto U del bootloader."
+                ),
+                technicalGuidance = buildTechnicalGuidance(raw, family, exactModel, null)
             )
         }
 
-        val maxSupportedBit = when (family) {
-            SupportedFamily.S9, SupportedFamily.S9_PLUS -> 7
-            SupportedFamily.NOTE9 -> 5
-        }
+        val documentedRange = documentedRangeFor(family)
+        val unverifiedUpperRange = unverifiedUpperRangeFor(family)
+        val guidance = buildTechnicalGuidance(raw, family, exactModel, blBit)
 
-        if (blBit > maxSupportedBit) {
+        // 4. Bootloader revision classification (NEVER allow downgrades; distinguish Unverified vs Confirmed Incompatible)
+        if (blBit > unverifiedUpperRange.last) {
             reasons.add(
-                "Revisión de bootloader U$blBit (${raw.bootloaderRevision}) supera el máximo soportado para ${family.displayName} (máximo U$maxSupportedBit)."
+                "Incompatibilidad confirmada: revisión de bootloader U$blBit (${raw.bootloaderRevision}) supera las revisiones Combination/BootSwap documentadas para ${family.displayName} (máximo conocido U${unverifiedUpperRange.last})."
             )
             reasons.add(
-                "Samsung bloquea por hardware (anti-rollback e-fuse) la degradación a binarios anteriores."
+                "Samsung bloquea por hardware (anti-rollback e-fuse) cualquier intento de degradar por debajo del bit U$blBit."
             )
-            securityNotes.add("Operación bloqueada: no se intentará degradar el bootloader ni evadir protecciones de seguridad.")
+            securityNotes.add("Operación bloqueada: no se intentará degradar el bootloader ni evadir protecciones anti-rollback.")
             return raw.copy(
                 detectedFamily = family,
                 bootloaderBinaryBit = blBit,
                 compatibility = CompatibilityClassification.INCOMPATIBLE,
                 compatibilityReasons = reasons,
-                securityNotes = securityNotes
+                securityNotes = securityNotes,
+                technicalGuidance = guidance
             )
         }
 
-        // 4. Evaluate extra requirements even when model + SoC + Bootloader bit are valid
-        val requirements = mutableListOf<String>()
-        reasons.add("Modelo verificado: $exactModel (${family.displayName}) con Snapdragon 845.")
-        reasons.add("Revisión de bootloader U$blBit (${raw.bootloaderRevision}) dentro del rango Extreme Syndicate (<= U$maxSupportedBit).")
+        if (blBit in unverifiedUpperRange) {
+            reasons.add("Hardware compatible confirmado: $exactModel (${family.displayName}) con Qualcomm Snapdragon 845.")
+            reasons.add(
+                when (family) {
+                    SupportedFamily.S9, SupportedFamily.S9_PLUS ->
+                        "Compatibilidad no comprobada para Bit U$blBit (${raw.bootloaderRevision}): aunque existen binarios Combination U9 (ej. G960USQU9AUA1), la disponibilidad de un paquete BootSwap Extreme Syndicate verificado para U9 no está confirmada en todas las compilaciones."
+                    SupportedFamily.NOTE9 ->
+                        "Compatibilidad no comprobada para Bit U$blBit (${raw.bootloaderRevision}): la base documentada original de Note9 cubrió hasta U5; revisiones U6–U9 dependen de verificar en XDA ([2022][ROOT] Extreme Syndicate) un Combination + BootSwap exacto del mismo bit U$blBit."
+                }
+            )
+            reasons.add(
+                "No se asume compatibilidad ni se inventa soporte: comprueba manualmente el hilo oficial de XDA e importa/verifica SHA-256 del paquete Combination U$blBit y BootSwap U$blBit antes de intentar cualquier flasheo."
+            )
+            securityNotes.add(
+                "Anti-rollback activo: el dispositivo en U$blBit NO puede degradarse a U${documentedRange.last} ni a binarios anteriores (Odin devolverá SW REV CHECK FAIL)."
+            )
+            return raw.copy(
+                detectedFamily = family,
+                bootloaderBinaryBit = blBit,
+                compatibility = CompatibilityClassification.UNVERIFIED,
+                compatibilityReasons = reasons,
+                securityNotes = securityNotes,
+                technicalGuidance = guidance
+            )
+        }
+
+        // 5. Within documented Extreme Syndicate range (S9/S9+: U1..U8 including [2022] U8; Note9: U1..U5)
+        reasons.add("Hardware verificado: $exactModel (${family.displayName}) con Qualcomm Snapdragon 845 (sdm845).")
+        if ((family == SupportedFamily.S9 || family == SupportedFamily.S9_PLUS) && blBit == 8) {
+            reasons.add(
+                "Revisión U8 (${raw.bootloaderRevision}): compatible de forma parcial dentro de la actualización [2022] de Extreme Syndicate (requiere exactamente COMBINATION_FAC_FA80_${exactModel.removePrefix("SM-")}U8... y BootSwap Bit 8)."
+            )
+        } else {
+            reasons.add(
+                "Revisión de bootloader U$blBit (${raw.bootloaderRevision}) dentro del rango documentado de Extreme Syndicate (U${documentedRange.first}–U${documentedRange.last})."
+            )
+        }
+
+        val partialConditions = mutableListOf<String>()
 
         if (!raw.androidVersion.startsWith("8.1")) {
-            requirements.add(
-                "Android actual ${raw.androidVersion}: el método requiere firmware Combination U$blBit y base Android 8.1 Oreo de Extreme Syndicate (con borrado completo de datos)."
+            partialConditions.add(
+                "Sistema actual Android ${raw.androidVersion} (One UI): el procedimiento original exige flashear Combination U$blBit + System/Vendor Android 8.1 Oreo de Extreme Syndicate (provoca borrado total de /data)."
             )
         }
 
         if (raw.batteryPercent in 0 until MIN_SAFE_BATTERY_PERCENT) {
-            requirements.add(
-                "Batería al ${raw.batteryPercent}%: se requiere al menos $MIN_SAFE_BATTERY_PERCENT% antes de flashear."
+            partialConditions.add(
+                "Batería al ${raw.batteryPercent}%: carga al menos al $MIN_SAFE_BATTERY_PERCENT% antes de iniciar flasheos."
             )
         }
 
         if (raw.availableStorageBytes in 1 until MIN_RECOMMENDED_STORAGE_BYTES) {
             val freeGb = raw.availableStorageBytes / (1024.0 * 1024.0 * 1024.0)
-            requirements.add(
-                String.format("Espacio libre %.2f GB: se recomiendan al menos 6.0 GB para paquetes y copias de seguridad.", freeGb)
+            partialConditions.add(
+                String.format(
+                    Locale.US,
+                    "Espacio libre %.2f GB: se recomiendan >= 6.0 GB para imágenes System/Vendor Oreo y respaldos.",
+                    freeGb
+                )
             )
         }
 
-        if (!raw.adbConnectionState.contains("Conectado", ignoreCase = true) &&
-            !raw.adbConnectionState.contains("device", ignoreCase = true)
-        ) {
-            requirements.add(
-                "Conectar el dispositivo por USB a ExtremeRoot Bridge (PC Windows) con Depuración USB autorizada para habilitar flasheo Odin/ADB."
+        val hasBridgeOrAdb = raw.adbConnectionState.contains("Conectado", ignoreCase = true) ||
+            raw.adbConnectionState.contains("device", ignoreCase = true)
+        if (!hasBridgeOrAdb) {
+            partialConditions.add(
+                "Transporte externo requerido: conecta un PC Windows con Odin 3.13.1+ y ExtremeRoot Bridge (o un segundo teléfono Android anfitrión por USB OTG + Termux Heimdall ARM64 para pruebas e imágenes sin comprimir)."
             )
         }
 
-        securityNotes.add("El flasheo con Combination y System/Vendor Oreo borrará la partición /data (restablecimiento de fábrica).")
-        securityNotes.add("Solo se aceptará Firmware Combination con bit binario exacto U$blBit para $exactModel.")
+        // Architectural / Real-world limitations of Extreme Syndicate always apply
+        partialConditions.add(
+            "Limitaciones inherentes de Extreme Syndicate: el bootloader sigue bloqueado por hardware, la carga queda limitada al ~80% tras la transición Combination/BootSwap, usa SuperSU (sin Magisk ni Play Integrity) y puede restringir Samsung Pay, Carpeta Segura y biometría."
+        )
 
-        val finalClassification = if (requirements.isEmpty()) {
+        securityNotes.add("Anti-rollback e-fuse: solo se aceptará Combination Firmware y BootSwap con bit binario exacto U$blBit para $exactModel. Nunca intentes degradar por debajo de U$blBit.")
+        securityNotes.add("El flasheo de Combination y System/Vendor Android 8.1 Oreo borrará la partición /data (copia de seguridad obligatoria previa).")
+
+        // Strictly avoid falsely labeling stock Android 9/10/11 or unbridged devices as full COMPATIBLE
+        val hasAllPrerequisites = raw.androidVersion.startsWith("8.1") &&
+            hasBridgeOrAdb &&
+            (raw.batteryPercent < 0 || raw.batteryPercent >= MIN_SAFE_BATTERY_PERCENT) &&
+            (raw.availableStorageBytes == 0L || raw.availableStorageBytes >= MIN_RECOMMENDED_STORAGE_BYTES) &&
+            blBit <= 7
+
+        val finalClassification = if (hasAllPrerequisites) {
             CompatibilityClassification.COMPATIBLE
         } else {
-            CompatibilityClassification.COMPATIBLE_WITH_REQUIREMENTS
+            CompatibilityClassification.PARTIAL
         }
 
         return raw.copy(
             detectedFamily = family,
             bootloaderBinaryBit = blBit,
             compatibility = finalClassification,
-            compatibilityReasons = reasons + requirements,
-            securityNotes = securityNotes
+            compatibilityReasons = reasons + partialConditions,
+            securityNotes = securityNotes,
+            technicalGuidance = guidance
+        )
+    }
+
+    fun buildTechnicalGuidance(
+        raw: DeviceDiagnostics,
+        family: SupportedFamily?,
+        exactModel: String?,
+        blBit: Int?
+    ): SyndicateTechnicalGuidance {
+        val modelDisplay = exactModel ?: raw.model
+        val blSummary = when {
+            family == null ->
+                "El método Extreme Syndicate fue creado exclusivamente para Snapdragon 845 (SM-G960U/U1/W, SM-G965U/U1/W, SM-N960U/U1/W)."
+            blBit == null ->
+                "No se ha leído ro.bootloader todavía; sin ese dato no es posible determinar el bit anti-rollback U."
+            family == SupportedFamily.S9_PLUS && blBit == 8 ->
+                "Tu $modelDisplay tiene bootloader ${raw.bootloaderRevision} (Bit U8 / Binary 8). Guías antiguas de 2020 cubrían solo hasta U7, pero la rama actualizada [2022][ROOT] Extreme Syndicate amplió el soporte hasta U8 usando Combination Bit 8 (ej. COMBINATION_FAC_FA80_G965USQU8ATH1) y BootSwap U8. Aparece como 'Compatibilidad parcial' —no incompatible— porque exige conseguir/verificar esos binarios exactos U8, migrar desde Android ${raw.androidVersion} a Oreo 8.1 y aceptar sus limitaciones."
+            blBit in documentedRangeFor(family) ->
+                "$modelDisplay con Bit U$blBit está dentro del rango documentado (U${documentedRangeFor(family).first}–U${documentedRangeFor(family).last}) de Extreme Syndicate, sujeto a contar con el Combination y BootSwap exactos U$blBit."
+            blBit in unverifiedUpperRangeFor(family) ->
+                "$modelDisplay con Bit U$blBit está en la franja superior donde existen Combination oficiales para algunos modelos, pero el soporte completo de BootSwap/Root Extreme Syndicate requiere verificación manual en XDA y no puede darse por garantizado."
+            else ->
+                "$modelDisplay con Bit U$blBit excede las revisiones documentadas y está bloqueado contra degradación por e-fuse anti-rollback."
+        }
+
+        return SyndicateTechnicalGuidance(
+            bootloaderDiagnosisSummary = blSummary,
+            bootloaderRevisionMatrix = listOf(
+                "Galaxy S9 (SM-G960U/U1/W) y S9+ (SM-G965U/U1/W): U1–U7 (lanzamiento 2020) y U8 (actualización [2022] con Combination SQU8 + BootSwap U8) = Compatibilidad parcial. U9 = No comprobado. U10+ = Incompatible.",
+                "Galaxy Note9 (SM-N960U/U1/W): U1–U5 = Compatibilidad parcial documentada. U6–U9 = No comprobado (verificar hilo [2022] en XDA). U10+ = Incompatible.",
+                "Regla e-fuse Samsung: si el teléfono tiene U$blBit (ej. U8 en G965USQS8FTK4), Odin y el bootloader bloquean cualquier binario U7 o menor (error SW REV CHECK FAIL)."
+            ),
+            classificationLegend = listOf(
+                "Incompatibilidad confirmada: modelo fuera de lista, SoC Exynos, intento de degradar bootloader (< U actual) o revisión U10+.",
+                "Compatibilidad no comprobada: falta lectura de ro.bootloader o revisión en zona experimental (S9/S9+ U9, Note9 U6–U9) sin verificación de paquete.",
+                "Compatibilidad parcial: hardware Snapdragon 845 + bit soportado (ej. S9+ U8), pero requiere downgrade de OS a Android 8.1 Oreo mediante Combination U<bit>, transporte externo, borrado de /data y acepta restricciones del exploit."
+            ),
+            methodLimitations = listOf(
+                "No desbloquea el bootloader por hardware (OEM Unlock sigue bloqueado); explota firmware de fábrica Combination + BootSwap manteniendo Knox intacto.",
+                "Límite de batería al ~80%: consecuencia conocida del kernel/entorno Combination utilizado en el intercambio de arranque.",
+                "Android 8.1 Oreo obligatorio como entorno de destino (si estás en Android 9 o 10 One UI pierdes funciones recientes y se borra /data).",
+                "Usa SuperSU (system-root) y FlashFire en vez de Magisk systemless: falla SafetyNet / Play Integrity, Google Pay, Samsung Pay y Carpeta Segura.",
+                "Posibles restricciones en MTP USB, lector de huellas o cámara frontal según versión del BootSwap."
+            ),
+            heimdallOtgFeasibleParts = listOf(
+                "Requiere un SEGUNDO teléfono Android anfitrión (con USB OTG) + cable OTG conectado al SM-G965U apagado en Download Mode (Volumen Abajo + Bixby + USB).",
+                "Con Termux + termux-usb + Heimdall ARM64 (ej. Heimdall-Termux-NoRoot) SÍ es posible ejecutar 'heimdall detect', leer la tabla PIT ('print-pit') y probar comunicación no destructiva sobre USB 04E8:685D.",
+                "También SÍ es posible usar ADB ARM64 desde Termux por OTG una vez iniciado el Firmware Combination con depuración USB activa.",
+                "Teóricamente puede flashear particiones sueltas descomprimidas (boot.img, recovery.img, system.img sin compresión .lz4) mapeando cada partición al PIT exacto."
+            ),
+            heimdallOtgBlockers = listOf(
+                "Imposible autohospedarse: el SM-G965U no puede flashearse a sí mismo mientras está en Android o Download Mode; siempre hace falta un equipo anfitrión (PC o segundo Android).",
+                "Heimdall NO acepta archivos Odin .tar.md5 ni imágenes comprimidas .img.lz4 directamente: exige extraer el tar, descomprimir lz4 y asignar particiones PIT una por una.",
+                "Heimdall upstream (libusb/protocolo Loke) suele fallar o colgarse en handshakes/transferencias grandes de Snapdragon sdm845 frente a Odin 3.13.1+ parcheado en Windows.",
+                "Los scripts Root_Installer.bat y Odin3.exe no se ejecutan en Android; requieren traducción manual de comandos ADB en Termux o usar PC Windows con ExtremeRoot Bridge."
+            ),
+            architectureSteps = listOf(
+                SyndicateArchitectureStep(
+                    component = "1. Combination Firmware (FA80 / FA81)",
+                    roleEs = "Binario de diagnóstico de fábrica Samsung del mismo modelo y exactamente del mismo bit binario U (ej. COMBINATION_FAC_FA80_G965USQU8ATH1).",
+                    limitationEs = "No es un sistema para uso diario; habilita ADB con privilegios de diagnóstico y fija el tope de carga al 80%."
+                ),
+                SyndicateArchitectureStep(
+                    component = "2. Root Installer (ADB / Script)",
+                    roleEs = "Conjunto de comandos ADB que empuja binarios temporales y configura entorno de lectura/escritura sobre el Combination en ejecución.",
+                    limitationEs = "En paquetes Windows viene como .bat; requiere revisión manual antes de ejecutarse."
+                ),
+                SyndicateArchitectureStep(
+                    component = "3. BootSwap (.tar.md5)",
+                    roleEs = "Paquete Odin que intercambia imágenes boot y recovery compatibles manteniendo la firma requerida por el bootloader bloqueado.",
+                    limitationEs = "Debe coincidir exactamente con el modelo y bit U; si falta o no corresponde provoca bootloop o SW REV CHECK FAIL."
+                ),
+                SyndicateArchitectureStep(
+                    component = "4. Base Android 8.1 Oreo (System / Vendor / ODM_Root.zip)",
+                    roleEs = "Imágenes modificadas de /system, /vendor y parches ODM_Root.zip que reemplazan el Combination por Android 8.1 Oreo con soporte root.",
+                    limitationEs = "Obliga a quedarse en Android 8.1 Oreo (no mantiene Android 10 / One UI) y requiere restablecimiento de /data."
+                ),
+                SyndicateArchitectureStep(
+                    component = "5. FlashFire",
+                    roleEs = "Herramienta instalada en el teléfono que aplica ZIPs e imágenes /system /vendor dentro del entorno sin necesitar TWRP.",
+                    limitationEs = "App legacy dependiente de Android Oreo y acceso root previo."
+                ),
+                SyndicateArchitectureStep(
+                    component = "6. SuperSU",
+                    roleEs = "Gestor de permisos su (uid=0) integrado en sistema para conceder privilegios root tras completar el procedimiento.",
+                    limitationEs = "Root en partición /system (no systemless como Magisk); rompe apps bancarias y SafetyNet."
+                )
+            ),
+            officialSources = listOf(
+                OriginalSourceReference(
+                    title = "XDA Forums — [2022][ROOT] [Extreme Syndicate] Galaxy S9/S9+/Note9 (elliwigy / jrkruse)",
+                    url = "https://xdaforums.com/c/samsung-galaxy-s9-plus.7635/",
+                    descriptionEs = "Hilo principal y sección oficial S9+ para revisiones BootSwap, Combination U7/U8 y avisos de limitaciones."
+                ),
+                OriginalSourceReference(
+                    title = "XDA Forums — Sección Samsung Galaxy S9 (SM-G960U/U1/W)",
+                    url = "https://xdaforums.com/c/samsung-galaxy-s9.7634/",
+                    descriptionEs = "Documentación Extreme Syndicate específica para S9 Snapdragon."
+                ),
+                OriginalSourceReference(
+                    title = "XDA Forums — Sección Samsung Galaxy Note9 (SM-N960U/U1/W)",
+                    url = "https://xdaforums.com/c/samsung-galaxy-note-9.8012/",
+                    descriptionEs = "Documentación Extreme Syndicate y estado de revisiones U5–U9 en Note9."
+                ),
+                OriginalSourceReference(
+                    title = "GitHub — Benjamin-Dobell/Heimdall (Protocolo Loke/Odin multiplataforma)",
+                    url = "https://github.com/Benjamin-Dobell/Heimdall",
+                    descriptionEs = "Código fuente oficial de Heimdall para compilación ARM64 y referencia del protocolo USB 04E8:685D."
+                ),
+                OriginalSourceReference(
+                    title = "GitHub — Heimdall-Termux-NoRoot (Uso USB OTG con termux-usb)",
+                    url = "https://github.com/sameenataj427-collab/Heimdall-Termux-NoRoot",
+                    descriptionEs = "Wrapper comunitario ARM64 para ejecutar Heimdall desde un Android anfitrión sin root vía descriptor USB OTG."
+                ),
+                OriginalSourceReference(
+                    title = "SamFW — Catálogo de verificación Stock & Combination Samsung",
+                    url = "https://samfw.com/",
+                    descriptionEs = "Consulta de cadenas de compilación oficiales y verificación del bit binario U antes de descargar."
+                )
+            )
         )
     }
 }

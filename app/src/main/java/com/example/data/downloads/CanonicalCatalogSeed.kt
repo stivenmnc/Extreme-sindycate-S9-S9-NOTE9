@@ -28,6 +28,14 @@ object CanonicalCatalogSeed {
             provenanceNote = "Código fuente y releases oficiales de Heimdall."
         ),
         SourceEntry(
+            id = "src_heimdall_termux_noroot",
+            title = "GitHub — Heimdall-Termux-NoRoot (OTG Android vía termux-usb)",
+            url = "https://github.com/sameenataj427-collab/Heimdall-Termux-NoRoot",
+            sourceType = SourceType.GITHUB_REPO,
+            priorityRank = 2,
+            provenanceNote = "Wrapper comunitario ARM64 para ejecutar Heimdall en Android mediante termux-usb sin root."
+        ),
+        SourceEntry(
             id = "src_samsung_usb_drivers",
             title = "Samsung Developers — Android USB Driver Oficial",
             url = "https://developer.samsung.com/android-usb-driver",
@@ -41,7 +49,7 @@ object CanonicalCatalogSeed {
             url = "https://xdaforums.com/c/samsung-galaxy-s9.7634/",
             sourceType = SourceType.DOCUMENTATION,
             priorityRank = 4,
-            provenanceNote = "Documentación técnica e hilos originales Extreme Syndicate S9."
+            provenanceNote = "Documentación técnica e hilos originales [2022][ROOT] Extreme Syndicate S9."
         ),
         SourceEntry(
             id = "src_xda_s9_plus",
@@ -49,7 +57,7 @@ object CanonicalCatalogSeed {
             url = "https://xdaforums.com/c/samsung-galaxy-s9-plus.7635/",
             sourceType = SourceType.DOCUMENTATION,
             priorityRank = 4,
-            provenanceNote = "Documentación técnica e hilos originales Extreme Syndicate S9+."
+            provenanceNote = "Documentación técnica e hilos originales [2022][ROOT] Extreme Syndicate S9+ (U7/U8)."
         ),
         SourceEntry(
             id = "src_xda_note9",
@@ -150,7 +158,7 @@ object CanonicalCatalogSeed {
         ExactSamsungModel.entries.forEach { model ->
             val maxBit = when (model.family) {
                 com.example.domain.model.SupportedFamily.S9,
-                com.example.domain.model.SupportedFamily.S9_PLUS -> 7
+                com.example.domain.model.SupportedFamily.S9_PLUS -> 8
                 com.example.domain.model.SupportedFamily.NOTE9 -> 5
             }
             val xdaForumUrl = when (model.family) {

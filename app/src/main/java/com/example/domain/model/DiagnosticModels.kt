@@ -2,9 +2,9 @@ package com.example.domain.model
 
 enum class CompatibilityClassification(val labelEs: String) {
     COMPATIBLE("Compatible"),
-    COMPATIBLE_WITH_REQUIREMENTS("Compatible con requisitos adicionales"),
-    INCOMPATIBLE("Incompatible"),
-    UNDETERMINED("No se puede determinar")
+    PARTIAL("Compatibilidad parcial"),
+    UNVERIFIED("Compatibilidad no comprobada"),
+    INCOMPATIBLE("Incompatibilidad confirmada")
 }
 
 enum class ConnectionMode(val labelEs: String) {
@@ -19,6 +19,29 @@ enum class DiagnosticSource(val labelEs: String) {
     ADB_BRIDGE("ADB remoto (ExtremeRoot Bridge)"),
     NONE("Sin datos")
 }
+
+data class SyndicateArchitectureStep(
+    val component: String,
+    val roleEs: String,
+    val limitationEs: String
+)
+
+data class OriginalSourceReference(
+    val title: String,
+    val url: String,
+    val descriptionEs: String
+)
+
+data class SyndicateTechnicalGuidance(
+    val bootloaderDiagnosisSummary: String = "",
+    val bootloaderRevisionMatrix: List<String> = emptyList(),
+    val classificationLegend: List<String> = emptyList(),
+    val methodLimitations: List<String> = emptyList(),
+    val heimdallOtgFeasibleParts: List<String> = emptyList(),
+    val heimdallOtgBlockers: List<String> = emptyList(),
+    val architectureSteps: List<SyndicateArchitectureStep> = emptyList(),
+    val officialSources: List<OriginalSourceReference> = emptyList()
+)
 
 data class DeviceDiagnostics(
     val model: String = "Desconocido",
@@ -43,12 +66,13 @@ data class DeviceDiagnostics(
     val diagnosticSource: DiagnosticSource = DiagnosticSource.NONE,
     val connectionMode: ConnectionMode = ConnectionMode.DISCONNECTED,
     val detectedFamily: SupportedFamily? = null,
-    val compatibility: CompatibilityClassification = CompatibilityClassification.UNDETERMINED,
+    val compatibility: CompatibilityClassification = CompatibilityClassification.UNVERIFIED,
     val compatibilityReasons: List<String> = listOf("Esperando diagnóstico del dispositivo."),
     val securityNotes: List<String> = emptyList(),
+    val technicalGuidance: SyndicateTechnicalGuidance = SyndicateTechnicalGuidance(),
     val timestampMillis: Long = System.currentTimeMillis()
 ) {
     val isCompatibleForAutomation: Boolean
         get() = compatibility == CompatibilityClassification.COMPATIBLE ||
-            compatibility == CompatibilityClassification.COMPATIBLE_WITH_REQUIREMENTS
+            compatibility == CompatibilityClassification.PARTIAL
 }

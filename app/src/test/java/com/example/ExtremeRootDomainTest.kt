@@ -33,7 +33,29 @@ class ExtremeRootDomainTest {
     }
 
     @Test
-    fun `snapdragon s9 plus with bootloader bit 9 is blocked without downgrade attempt`() {
+    fun `snapdragon s9 plus with G965USQS8FTK4 bit 8 is partial compatibility and not confirmed incompatible`() {
+        val diag = CompatibilityAnalyzer.evaluate(
+            DeviceDiagnostics(
+                model = "SM-G965U",
+                processor = "Qualcomm Snapdragon 845",
+                boardPlatform = "sdm845",
+                androidVersion = "10",
+                bootloaderRevision = "G965USQS8FTK4",
+                adbConnectionState = "Lectura local",
+                batteryPercent = 98,
+                availableStorageBytes = 6L * 1024L * 1024L * 1024L,
+                diagnosticSource = DiagnosticSource.LOCAL
+            )
+        )
+        assertEquals(8, diag.bootloaderBinaryBit)
+        assertEquals(CompatibilityClassification.PARTIAL, diag.compatibility)
+        assertTrue(diag.isCompatibleForAutomation)
+        assertTrue(diag.technicalGuidance.officialSources.isNotEmpty())
+        assertTrue(diag.technicalGuidance.heimdallOtgFeasibleParts.isNotEmpty())
+    }
+
+    @Test
+    fun `snapdragon s9 plus with bootloader bit 9 is unverified and blocks blind automation`() {
         val diag = CompatibilityAnalyzer.evaluate(
             DeviceDiagnostics(
                 model = "SM-G965U",
@@ -48,11 +70,32 @@ class ExtremeRootDomainTest {
             )
         )
         assertEquals(9, diag.bootloaderBinaryBit)
-        assertEquals(CompatibilityClassification.INCOMPATIBLE, diag.compatibility)
+        assertEquals(CompatibilityClassification.UNVERIFIED, diag.compatibility)
+        assertFalse(diag.isCompatibleForAutomation)
     }
 
     @Test
-    fun `snapdragon s9 plus with bootloader bit 7 on android 10 is compatible with requirements`() {
+    fun `snapdragon s9 plus with bootloader bit 10 is confirmed incompatible`() {
+        val diag = CompatibilityAnalyzer.evaluate(
+            DeviceDiagnostics(
+                model = "SM-G965U",
+                processor = "Qualcomm Snapdragon 845",
+                boardPlatform = "sdm845",
+                androidVersion = "10",
+                bootloaderRevision = "G965USQSA9999",
+                adbConnectionState = "Conectado (device)",
+                batteryPercent = 85,
+                availableStorageBytes = 12L * 1024L * 1024L * 1024L,
+                diagnosticSource = DiagnosticSource.ADB_BRIDGE
+            )
+        )
+        assertEquals(10, diag.bootloaderBinaryBit)
+        assertEquals(CompatibilityClassification.INCOMPATIBLE, diag.compatibility)
+        assertFalse(diag.isCompatibleForAutomation)
+    }
+
+    @Test
+    fun `snapdragon s9 plus with bootloader bit 7 on android 10 is partial compatibility`() {
         val diag = CompatibilityAnalyzer.evaluate(
             DeviceDiagnostics(
                 model = "SM-G965U1",
@@ -67,8 +110,37 @@ class ExtremeRootDomainTest {
             )
         )
         assertEquals(7, diag.bootloaderBinaryBit)
-        assertEquals(CompatibilityClassification.COMPATIBLE_WITH_REQUIREMENTS, diag.compatibility)
+        assertEquals(CompatibilityClassification.PARTIAL, diag.compatibility)
         assertTrue(diag.isCompatibleForAutomation)
+    }
+
+    @Test
+    fun `snapdragon note9 with bootloader bit 6 is unverified while bit 5 is partial on android 10`() {
+        val u6 = CompatibilityAnalyzer.evaluate(
+            DeviceDiagnostics(
+                model = "SM-N960U",
+                processor = "Qualcomm Snapdragon 845",
+                boardPlatform = "sdm845",
+                androidVersion = "10",
+                bootloaderRevision = "N960USQU6ETJ1",
+                diagnosticSource = DiagnosticSource.LOCAL
+            )
+        )
+        assertEquals(CompatibilityClassification.UNVERIFIED, u6.compatibility)
+        assertFalse(u6.isCompatibleForAutomation)
+
+        val u5 = CompatibilityAnalyzer.evaluate(
+            DeviceDiagnostics(
+                model = "SM-N960U",
+                processor = "Qualcomm Snapdragon 845",
+                boardPlatform = "sdm845",
+                androidVersion = "10",
+                bootloaderRevision = "N960USQU5ETB1",
+                diagnosticSource = DiagnosticSource.LOCAL
+            )
+        )
+        assertEquals(CompatibilityClassification.PARTIAL, u5.compatibility)
+        assertTrue(u5.isCompatibleForAutomation)
     }
 
     @Test

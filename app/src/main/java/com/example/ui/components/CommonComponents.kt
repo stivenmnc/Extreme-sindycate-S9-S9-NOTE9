@@ -17,7 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.Help
+import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -130,12 +130,12 @@ fun CompatibilityBadge(
     val (color, bg, icon) = when (classification) {
         CompatibilityClassification.COMPATIBLE ->
             Triple(StatusCompatible, StatusCompatibleBg, Icons.Filled.CheckCircle)
-        CompatibilityClassification.COMPATIBLE_WITH_REQUIREMENTS ->
+        CompatibilityClassification.PARTIAL ->
             Triple(StatusWarning, StatusWarningBg, Icons.Filled.Warning)
+        CompatibilityClassification.UNVERIFIED ->
+            Triple(ElectricBlue, DarkSlate, Icons.AutoMirrored.Filled.Help)
         CompatibilityClassification.INCOMPATIBLE ->
             Triple(StatusError, StatusErrorBg, Icons.Filled.Error)
-        CompatibilityClassification.UNDETERMINED ->
-            Triple(StatusNeutral, DarkSlate, Icons.Filled.Help)
     }
     TechStatusPill(
         label = classification.labelEs,

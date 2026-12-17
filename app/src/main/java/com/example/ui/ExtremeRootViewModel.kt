@@ -225,8 +225,9 @@ class ExtremeRootViewModel(application: Application) : AndroidViewModel(applicat
                 appendLog(
                     severity = when (diag.compatibility) {
                         CompatibilityClassification.COMPATIBLE -> LogSeverity.SUCCESS
-                        CompatibilityClassification.COMPATIBLE_WITH_REQUIREMENTS -> LogSeverity.WARNING
-                        else -> LogSeverity.SECURITY
+                        CompatibilityClassification.PARTIAL -> LogSeverity.WARNING
+                        CompatibilityClassification.UNVERIFIED -> LogSeverity.INFO
+                        CompatibilityClassification.INCOMPATIBLE -> LogSeverity.SECURITY
                     },
                     category = "DIAGNOSTICO",
                     message = "Modelo=${diag.model}, SoC=${diag.boardPlatform}, BL=${diag.bootloaderRevision}, Estado=${diag.compatibility.labelEs}",

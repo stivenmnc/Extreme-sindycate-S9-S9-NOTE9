@@ -98,12 +98,17 @@ object DeviceReadinessReportGenerator {
         if (usbDevices.isNotEmpty()) {
             availableOps.add("Prueba de comunicación USB OTG no destructiva (lectura de descriptores)")
         }
+        if (heimdallStatus.termuxInstalled) {
+            availableOps.add("Alternativa OTG sin PC (2.º Android anfitrión): termux-usb + Heimdall ARM64 para detect/print-pit y flasheo de .img descomprimidos (requiere validar protocolo Loke en sdm845)")
+        }
         if (bridgeStatus.isConnected) {
             availableOps.add("Respaldo ADB remoto y flasheo asistido Odin en PC Windows (con confirmación)")
         }
 
         val incompatibleOps = mutableListOf<String>()
-        incompatibleOps.add("Ejecución nativa de Odin3.exe o drivers .exe/.inf de Windows dentro de Android")
+        incompatibleOps.add("Autoflasheo desde el propio teléfono sin anfitrión externo (PC o segundo Android por USB OTG)")
+        incompatibleOps.add("Ejecución nativa de Odin3.exe, scripts .bat (Root_Installer.bat) o drivers .exe/.inf de Windows dentro de Android")
+        incompatibleOps.add("Flasheo directo con Heimdall de paquetes .tar.md5 o imágenes comprimidas .lz4 sin descomprimir ni mapear al PIT")
         incompatibleOps.add("Degradación de bootloader por debajo del bit e-fuse U${activeDevice.bootloaderBinaryBit ?: "?"}")
         if (!heimdallStatus.canFlashDirectlyFromAndroid) {
             incompatibleOps.add("Flasheo directo con Heimdall desde Android (${heimdallStatus.blockingReasons.firstOrNull() ?: "faltan dependencias ARM64/libusb"})")
@@ -178,6 +183,11 @@ object DeviceReadinessReportGenerator {
             appendLine()
             appendLine("12. Operaciones NO compatibles desde Android / bloqueadas:")
             report.incompatibleOperations.forEach { appendLine("   ! $it") }
+            appendLine()
+            appendLine("13. Nota técnica Android + Heimdall + OTG sin PC:")
+            appendLine("   - Requiere un segundo teléfono Android anfitrión con Termux + termux-usb.")
+            appendLine("   - Heimdall exige extraer .tar.md5 y descomprimir .img.lz4 antes de flashear.")
+            appendLine("   - En Snapdragon sdm845, Odin 3.13.1+ en PC sigue siendo la ruta de mayor compatibilidad para Combination y BootSwap.")
         }
     }
 
