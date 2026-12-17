@@ -36,14 +36,27 @@ jobs:
             keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
       - name: Build unified APK
-        run: ./gradlew :app:assembleDebug --no-daemon --console=plain
+        run: ./gradlew :app:assembleDebug --no-daemon --no-configuration-cache --console=plain
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew :app:testDebugUnitTest \
+              --no-daemon \
+              --no-configuration-cache \
+              --console=plain \
+              -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2 && break
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            echo "Transient test/download error on attempt $attempt, retrying in 10s..."
+            sleep 10
+          done
 
       - name: Prepare unified APK artifact
         run: |
