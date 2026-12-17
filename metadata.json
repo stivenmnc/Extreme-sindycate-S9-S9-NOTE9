@@ -1,0 +1,6 @@
+{
+  "name": "Extreme Root",
+  "description": "Automated Extreme Syndicate Root manager and diagnostic suite for Samsung Galaxy S9, S9+, and Note9 Snapdragon devices with ExtremeRoot Windows Bridge.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

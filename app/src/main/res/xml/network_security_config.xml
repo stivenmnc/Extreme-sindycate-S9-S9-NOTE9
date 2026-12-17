@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Local LAN and USB adb reverse bridge traffic is explicitly validated to private/loopback hosts in BridgeClient -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

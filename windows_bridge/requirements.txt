@@ -1,0 +1,3 @@
+# ExtremeRoot Bridge utiliza únicamente la biblioteca estándar de Python 3.10+ (tkinter, http.server, subprocess, hashlib, secrets).
+# Herramienta opcional para generar ejecutable .exe independiente en Windows:
+pyinstaller>=6.0.0

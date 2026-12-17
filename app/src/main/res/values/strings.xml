@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Extreme Root</string>
+    <string name="app_full_title">EXTREME ROOT MANAGER</string>
+    <string name="connect_samsung_cta">CONECTAR SAMSUNG</string>
+    <string name="nav_dashboard">Panel</string>
+    <string name="nav_packages">Paquetes</string>
+    <string name="nav_procedure">Asistente</string>
+    <string name="nav_bridge">Bridge PC</string>
+    <string name="nav_logs">Registros</string>
+</resources>
