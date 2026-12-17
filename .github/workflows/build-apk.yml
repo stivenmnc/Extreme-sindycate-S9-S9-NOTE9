@@ -2,7 +2,6 @@ name: Build Extreme Root Manager Unified APK
 
 on:
   push:
-    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
@@ -19,8 +18,15 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDK_MANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDK_MANAGER" ]; then
+            SDK_MANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | head -n 1)"
+          fi
+          mkdir -p "$SDK_ROOT/licenses"
+          (yes || true) | "$SDK_MANAGER" --sdk_root="$SDK_ROOT" --licenses
 
       - name: Prepare debug keystore
         run: |
@@ -34,7 +40,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run unit tests and build unified APK
-        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
 
       - name: Prepare unified APK artifact
         run: |
